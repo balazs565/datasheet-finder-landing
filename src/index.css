@@ -1,0 +1,198 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html {
+    scroll-behavior: smooth;
+    -webkit-text-size-adjust: 100%;
+    /* Scroll-linked sheet transforms move layout as you scroll; browser
+       scroll anchoring would chase them and drift the page on its own. */
+    overflow-anchor: none;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    html {
+      scroll-behavior: auto;
+    }
+  }
+
+  html,
+  body {
+    /* Decorative glows are clipped by their sections, but never allow any
+       stray overflow to widen the layout viewport on mobile. */
+    overflow-x: clip;
+  }
+
+  body {
+    @apply bg-ink-950 font-sans text-slate-300 antialiased;
+    text-rendering: optimizeLegibility;
+  }
+
+  ::selection {
+    background: rgba(34, 211, 238, 0.28);
+    color: #f0f9ff;
+  }
+
+  :focus-visible {
+    outline: 2px solid #38bdf8;
+    outline-offset: 3px;
+    border-radius: 4px;
+  }
+}
+
+@layer components {
+  /* Frosted glass card used across sections */
+  .glass {
+    @apply rounded-2xl border border-white/[0.08] bg-white/[0.03] shadow-card backdrop-blur-xl;
+  }
+
+  .glass-strong {
+    @apply rounded-2xl border border-white/10 bg-ink-850/70 shadow-card backdrop-blur-2xl;
+  }
+
+  /* Blue → cyan headline gradient */
+  .text-gradient {
+    @apply bg-gradient-to-r from-sky-300 via-cyan-300 to-blue-400 bg-clip-text text-transparent;
+  }
+
+  .btn-primary {
+    @apply inline-flex items-center justify-center gap-2.5 rounded-xl bg-gradient-to-r from-blue-500 to-cyan-400 px-7 py-3.5 text-base font-semibold text-ink-950 shadow-glow transition-all duration-300 hover:shadow-glow-cyan hover:brightness-110 active:scale-[0.98];
+  }
+
+  .btn-secondary {
+    @apply inline-flex items-center justify-center gap-2.5 rounded-xl border border-white/10 bg-white/[0.04] px-7 py-3.5 text-base font-semibold text-slate-200 backdrop-blur-md transition-all duration-300 hover:border-cyan-300/30 hover:bg-white/[0.07] active:scale-[0.98];
+  }
+
+  .eyebrow {
+    @apply inline-flex items-center gap-2 rounded-full border border-cyan-300/20 bg-cyan-400/[0.06] px-4 py-1.5 text-xs font-semibold uppercase tracking-[0.18em] text-cyan-300;
+  }
+
+  /* ---------------------------------------------------------------------- */
+  /* "Console" design system — redesigned main edition                       */
+  /* ---------------------------------------------------------------------- */
+
+  /* Mono section index, e.g. "01 / FIELD DEMO" — left-aligned, with a
+     hairline that runs out to the right edge of the section header. */
+  .con-index {
+    @apply flex items-baseline gap-4 font-mono text-[11px] font-medium uppercase tracking-[0.22em] text-cyan-300/90;
+  }
+  .con-index::after {
+    content: '';
+    @apply h-px flex-1 translate-y-[-3px] bg-gradient-to-r from-cyan-300/25 to-transparent;
+  }
+
+  /* Sharp-edged surface with a hairline border and ONE treated corner —
+     the corner treatment varies per use (cut, rounded-tr, rounded-bl…). */
+  .con-panel {
+    @apply border border-white/[0.08] bg-ink-900/60 backdrop-blur-xl;
+  }
+
+  /* 45° cut corner, top-right. Pairs with .con-panel. */
+  .cut-tr {
+    clip-path: polygon(0 0, calc(100% - 22px) 0, 100% 22px, 100% 100%, 0 100%);
+  }
+  .cut-bl {
+    clip-path: polygon(0 0, 100% 0, 100% 100%, 22px 100%, 0 calc(100% - 22px));
+  }
+
+  .btn-con {
+    @apply inline-flex items-center justify-center gap-2.5 px-6 py-3 font-mono text-[13px] font-semibold uppercase tracking-[0.14em] transition-all duration-200 active:scale-[0.98];
+    border-radius: 2px;
+  }
+  .btn-con-primary {
+    @apply btn-con bg-cyan-300 text-ink-950 hover:bg-cyan-200 hover:shadow-glow-cyan;
+  }
+  .btn-con-ghost {
+    @apply btn-con border border-white/15 text-slate-200 hover:border-cyan-300/40 hover:text-cyan-200;
+  }
+
+  /* Corner brackets for the demo-feed viewport. */
+  .con-bracket {
+    @apply pointer-events-none absolute h-5 w-5 border-cyan-300/60;
+  }
+
+  /* ---------------------------------------------------------------------- */
+  /* "Interactive datasheet" design system                                   */
+  /* ---------------------------------------------------------------------- */
+
+  /* A physical sheet of paper: warm off-white, hard edges, layered shadow,
+     and two ghost sheets behind it to suggest a stack. */
+  .paper-sheet {
+    @apply relative border border-black/40 bg-paper-100 text-print-ink;
+    border-radius: 3px;
+    background-image: linear-gradient(160deg, #f7f6f1 0%, #f0eee6 55%, #e9e7dd 100%);
+    box-shadow:
+      0 1px 2px rgba(0, 0, 0, 0.5),
+      0 24px 60px -18px rgba(0, 0, 0, 0.75),
+      0 60px 140px -40px rgba(0, 0, 0, 0.6);
+  }
+
+  .paper-stack::before,
+  .paper-stack::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    border-radius: 3px;
+    border: 1px solid rgba(0, 0, 0, 0.45);
+    background: linear-gradient(160deg, #eceadf, #e2dfd3);
+  }
+  .paper-stack::before {
+    transform: translate(7px, 9px) rotate(0.5deg);
+    opacity: 0.8;
+  }
+  .paper-stack::after {
+    transform: translate(14px, 18px) rotate(-0.4deg);
+    opacity: 0.45;
+  }
+
+  /* Subtle print grain over the paper. */
+  .paper-grain {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    border-radius: 3px;
+    opacity: 0.5;
+    mix-blend-mode: multiply;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3CfeComponentTransfer%3E%3CfeFuncA type='linear' slope='0.05'/%3E%3C/feComponentTransfer%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)'/%3E%3C/svg%3E");
+  }
+
+  /* Document typography helpers */
+  .doc-label {
+    @apply font-mono text-[10px] font-medium uppercase tracking-[0.16em] text-print-faint;
+  }
+
+  .doc-section-no {
+    @apply font-mono text-[13px] font-semibold tracking-wider text-print-blue;
+  }
+
+  .doc-h2 {
+    @apply mt-1.5 text-2xl font-bold tracking-tight text-print-ink sm:text-[1.75rem];
+  }
+
+  /* Heavy top rule + light bottom rule, like printed datasheet headings. */
+  .doc-rule {
+    @apply border-t-2 border-print-ink pt-3;
+  }
+
+  .doc-row {
+    @apply border-t border-print-hairline;
+  }
+
+  .btn-ink {
+    @apply inline-flex items-center justify-center gap-2 border border-print-ink bg-print-ink px-6 py-3 font-mono text-[13px] font-semibold uppercase tracking-[0.12em] text-paper-50 transition-colors duration-200 hover:bg-print-blue hover:border-print-blue;
+    border-radius: 2px;
+  }
+
+  .btn-outline-ink {
+    @apply inline-flex items-center justify-center gap-2 border border-print-ink/60 bg-transparent px-6 py-3 font-mono text-[13px] font-semibold uppercase tracking-[0.12em] text-print-ink transition-colors duration-200 hover:border-print-blue hover:text-print-blue;
+    border-radius: 2px;
+  }
+}
+
+@layer utilities {
+  .animation-paused * {
+    animation-play-state: paused !important;
+  }
+}

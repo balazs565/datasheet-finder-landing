@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="en" class="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#04060d" />
+
+    <title>Datasheet Finder — Find Official Datasheets in Seconds | Chrome Extension</title>
+    <meta
+      name="description"
+      content="Datasheet Finder is a Chrome extension for IT professionals. Highlight any product name, SKU or model number and instantly find official datasheets, spec sheets, manuals and technical PDFs."
+    />
+    <meta
+      name="keywords"
+      content="datasheet finder, chrome extension, datasheets, spec sheets, technical documentation, IT procurement, EU declaration of conformity"
+    />
+    <link rel="canonical" href="https://datasheetfinder.app/" />
+    <link rel="icon" type="image/png" sizes="48x48" href="/icon48.png" />
+    <link rel="apple-touch-icon" href="/icon128.png" />
+
+    <!-- Open Graph -->
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Datasheet Finder" />
+    <meta property="og:title" content="Datasheet Finder — Find Official Datasheets in Seconds" />
+    <meta
+      property="og:description"
+      content="Stop wasting time on manufacturer portals and endless Google results. Find official technical documentation directly from Chrome."
+    />
+    <meta property="og:image" content="https://datasheetfinder.app/icon128.png" />
+    <meta property="og:url" content="https://datasheetfinder.app/" />
+
+    <!-- Twitter -->
+    <meta name="twitter:card" content="summary" />
+    <meta name="twitter:title" content="Datasheet Finder — Find Official Datasheets in Seconds" />
+    <meta
+      name="twitter:description"
+      content="The fastest way for IT professionals to locate official datasheets, manuals and technical specs — directly from Chrome."
+    />
+    <meta name="twitter:image" content="https://datasheetfinder.app/icon128.png" />
+
+    <!-- Fonts -->
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap"
+      rel="stylesheet"
+    />
+
+    <!-- Structured data -->
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "SoftwareApplication",
+        "name": "Datasheet Finder",
+        "operatingSystem": "Chrome",
+        "applicationCategory": "BrowserApplication",
+        "description": "Chrome extension that instantly finds official datasheets, spec sheets, manuals and technical PDFs for enterprise IT hardware.",
+        "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
+        "url": "https://chromewebstore.google.com/detail/njilepagmjldaijldafbelpbojjnhgna"
+      }
+    </script>
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "FAQPage",
+        "mainEntity": [
+          {
+            "@type": "Question",
+            "name": "Is Datasheet Finder free?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Yes. Datasheet Finder is completely free to install and use. It works out of the box with no API keys, subscriptions or hidden costs."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "Which manufacturers are supported?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Datasheet Finder works with virtually any manufacturer that publishes technical documentation. Official manufacturer sources are always prioritized in results."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "Does it only search PDFs?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "No. Datasheet PDFs are prioritized, but results also include spec pages, manuals, quick start guides, product briefs and EU Declarations of Conformity."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "Do I need an account?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "No account, sign-up or login is required. Install the extension and start searching immediately."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "Can it search using SKUs and part numbers?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Yes. You can search by product name, model number, SKU, part number or manufacturer name — highlight it on any page or type it into the popup."
+            }
+          }
+        ]
+      }
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

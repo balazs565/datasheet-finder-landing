@@ -1,0 +1,603 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Paper Unfold – Datasheet Finder</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body { background: #000; overflow: hidden; display: flex; align-items: center; justify-content: center; height: 100vh; }
+    canvas#c { display: block; }
+    #hud {
+      position: fixed; bottom: 22px; left: 50%; transform: translateX(-50%);
+      color: #e2e8f0; font: 600 12px/1 "Courier New", monospace;
+      background: rgba(4,6,13,0.75); padding: 9px 20px; border-radius: 20px;
+      border: 1px solid rgba(34,211,238,0.2); letter-spacing: 0.08em;
+      pointer-events: none; white-space: nowrap;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="c"></canvas>
+  <div id="hud">PREPARING…</div>
+
+  <script type="importmap">
+    { "imports": { "three": "https://unpkg.com/three@0.170.0/build/three.module.js" } }
+  </script>
+
+  <script type="module">
+    import * as THREE from 'three';
+
+    // ─── Config ──────────────────────────────────────────────────────────────
+    const W = 1280, H = 720;
+    const TOTAL   = 6.0;   // total video duration (s)
+    const FPS     = 60;
+
+    // Timing (seconds)
+    const T_HOLD_END   = 1.2;   // ball spins in place until here
+    const T_UNFOLD_END = 3.6;   // vertices finish morphing to flat
+    const T_BLEND_START = 3.0;  // paper → landing crossfade begins
+    const T_BLEND_END   = 4.6;
+    const T_PART_START  = 4.2;  // network particles fade in
+    const T_FADEIN_END  = 0.55; // fade up from black
+
+    // Geometry resolution
+    const SEGS_X = 96, SEGS_Y = 60;
+
+    const hud    = document.getElementById('hud');
+    const canvas = document.getElementById('c');
+    canvas.width = W; canvas.height = H;
+
+    // ─── Renderer ────────────────────────────────────────────────────────────
+    const renderer = new THREE.WebGLRenderer({
+      canvas, antialias: true, preserveDrawingBuffer: true,
+      powerPreference: 'high-performance',
+    });
+    renderer.setSize(W, H, false);
+    renderer.setPixelRatio(1);
+    renderer.shadowMap.enabled = false;
+
+    const scene  = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(50, W / H, 0.1, 100);
+
+    // ─── Seeded PRNG ─────────────────────────────────────────────────────────
+    function mulberry32(seed) {
+      let a = seed;
+      return () => {
+        a |= 0; a = (a + 0x6d2b79f5) | 0;
+        let t = Math.imul(a ^ (a >>> 15), 1 | a);
+        t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+        return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+      };
+    }
+
+    // ─── Easing helpers ──────────────────────────────────────────────────────
+    function eio(x) { return x < 0.5 ? 4*x*x*x : 1 - Math.pow(-2*x+2,3)/2; }
+    function eout(x) { return 1 - Math.pow(1-x, 3); }
+    function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
+    function lerp(a, b, t)    { return a + (b-a)*t; }
+    function progress(t, t0, t1) { return clamp((t-t0)/(t1-t0), 0, 1); }
+
+    // ─── Geometry: flat plane + crumpled-sphere morph target ─────────────────
+    const geo  = new THREE.PlaneGeometry(8.533, 4.8, SEGS_X, SEGS_Y);
+    const N    = geo.attributes.position.count;
+    const flat = Float32Array.from(geo.attributes.position.array);
+
+    // Build sphere positions: map each flat vertex onto a sphere surface + noise
+    const sphere = new Float32Array(N * 3);
+    {
+      const rng = mulberry32(20260613);
+      const R   = 2.35;
+      const HW  = 8.533 / 2, HH = 4.8 / 2;
+      for (let i = 0; i < N; i++) {
+        const fx = flat[i*3], fy = flat[i*3+1];
+        const u  = fx / HW;   // −1 … +1
+        const v  = fy / HH;   // −1 … +1
+        const r  = Math.sqrt(u*u + v*v);
+        const theta = Math.atan2(v, u);
+        // Map radial distance to polar angle:
+        // r=0 → top of sphere, r=1 → equator, r>1 → wraps around to underside
+        const phi = clamp(r, 0, 1.8) * Math.PI * 0.7;
+
+        const sx = R * Math.sin(phi) * Math.cos(theta);
+        const sy = R * Math.cos(phi);
+        const sz = R * Math.sin(phi) * Math.sin(theta);
+
+        // Crumple noise (radial)
+        const n = (rng()-0.5) * 0.52;
+        const len = Math.sqrt(sx*sx + sy*sy + sz*sz) || 1;
+        sphere[i*3]   = sx + (sx/len)*n;
+        sphere[i*3+1] = sy + (sy/len)*n;
+        sphere[i*3+2] = sz + (sz/len)*n;
+      }
+    }
+
+    // ─── Paper texture ───────────────────────────────────────────────────────
+    function makePaperTex() {
+      const c = document.createElement('canvas');
+      c.width = c.height = 512;
+      const ctx = c.getContext('2d');
+      const rng = mulberry32(77);
+
+      // Base: warm off-white like crumpled notebook paper
+      ctx.fillStyle = '#ece8df';
+      ctx.fillRect(0, 0, 512, 512);
+
+      // Slight centre glow (light from above the ball)
+      const g = ctx.createRadialGradient(256,200,0, 256,200,320);
+      g.addColorStop(0, 'rgba(255,255,255,0.35)');
+      g.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = g; ctx.fillRect(0, 0, 512, 512);
+
+      // Paper grain
+      for (let i = 0; i < 32000; i++) {
+        const x = rng()*512, y = rng()*512;
+        const b = 210 + rng()*35;
+        ctx.fillStyle = `rgba(${b},${b-6},${b-12},${0.15+rng()*0.2})`;
+        ctx.fillRect(x, y, 1, 1);
+      }
+
+      // Fold / shadow lines (crinkles)
+      const rng2 = mulberry32(101);
+      for (let i = 0; i < 55; i++) {
+        const a = 0.04 + rng2() * 0.1;
+        ctx.strokeStyle = `rgba(0,0,0,${a})`;
+        ctx.lineWidth = 0.4 + rng2() * 1.6;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(rng2()*512, rng2()*512);
+        ctx.bezierCurveTo(
+          rng2()*512, rng2()*512,
+          rng2()*512, rng2()*512,
+          rng2()*512, rng2()*512,
+        );
+        ctx.stroke();
+      }
+
+      // Handwritten scribbles (faint blue ink, like the real photo)
+      const rng3 = mulberry32(202);
+      ctx.strokeStyle = 'rgba(30,60,120,0.12)';
+      ctx.lineWidth = 1.2;
+      for (let i = 0; i < 18; i++) {
+        ctx.beginPath();
+        ctx.moveTo(rng3()*512, rng3()*512);
+        ctx.quadraticCurveTo(rng3()*512, rng3()*512, rng3()*512, rng3()*512);
+        ctx.stroke();
+      }
+
+      return new THREE.CanvasTexture(c);
+    }
+
+    // ─── Landing page texture ─────────────────────────────────────────────────
+    function makeLandingTex() {
+      const c = document.createElement('canvas');
+      c.width = W; c.height = H;
+      const ctx = c.getContext('2d');
+
+      // Background
+      ctx.fillStyle = '#04060d';
+      ctx.fillRect(0, 0, W, H);
+
+      // Blue glow — upper left
+      const g1 = ctx.createRadialGradient(-60, -80, 0, -60, -80, 680);
+      g1.addColorStop(0, 'rgba(59,130,246,0.22)');
+      g1.addColorStop(1, 'transparent');
+      ctx.fillStyle = g1; ctx.fillRect(0, 0, W, H);
+
+      // Cyan glow — upper right
+      const g2 = ctx.createRadialGradient(W+80, 60, 0, W+80, 60, 560);
+      g2.addColorStop(0, 'rgba(34,211,238,0.14)');
+      g2.addColorStop(1, 'transparent');
+      ctx.fillStyle = g2; ctx.fillRect(0, 0, W, H);
+
+      // Teal glow — lower left
+      const g3 = ctx.createRadialGradient(120, H+60, 0, 120, H+60, 500);
+      g3.addColorStop(0, 'rgba(20,184,166,0.10)');
+      g3.addColorStop(1, 'transparent');
+      ctx.fillStyle = g3; ctx.fillRect(0, 0, W, H);
+
+      // Fine dot grid
+      ctx.fillStyle = 'rgba(148,163,184,0.07)';
+      for (let x = 28; x < W; x += 40) {
+        for (let y = 28; y < H; y += 40) {
+          ctx.beginPath(); ctx.arc(x, y, 0.85, 0, Math.PI*2); ctx.fill();
+        }
+      }
+
+      // Navbar bar
+      ctx.fillStyle = 'rgba(255,255,255,0.035)';
+      ctx.fillRect(0, 0, W, 56);
+      // DF badge
+      ctx.fillStyle = '#22d3ee';
+      ctx.fillRect(22, 14, 28, 28);
+      ctx.fillStyle = '#04060d';
+      ctx.font = 'bold 12px system-ui';
+      ctx.textAlign = 'center';
+      ctx.fillText('DF', 36, 32);
+      ctx.textAlign = 'left';
+      // Nav links
+      ctx.fillStyle = '#64748b';
+      ctx.font = '11px system-ui';
+      ['DEMO','WORKFLOW','COVERAGE','FAQ'].forEach((t,i) => {
+        ctx.fillText(t, 420 + i*130, 33);
+      });
+      // CTA button
+      ctx.fillStyle = '#22d3ee';
+      rr(ctx, W-170, 14, 148, 28, 7); ctx.fill();
+      ctx.fillStyle = '#04060d';
+      ctx.font = 'bold 11px system-ui';
+      ctx.textAlign = 'center';
+      ctx.fillText('ADD TO CHROME', W-96, 32);
+      ctx.textAlign = 'left';
+
+      // ── Left column content ──
+      // Eyebrow
+      ctx.fillStyle = '#22d3ee';
+      ctx.font = '700 11px "Courier New"';
+      ctx.fillText('CHROME EXTENSION  ·  FREE  ·  NO ACCOUNT', 44, 115);
+
+      // Headline — white
+      ctx.font = 'bold 64px system-ui, -apple-system, BlinkMacSystemFont, sans-serif';
+      ctx.fillStyle = '#f8fafc';
+      ctx.fillText('Highlight a model', 44, 212);
+      ctx.fillText('number.', 44, 292);
+
+      // Headline — cyan
+      ctx.fillStyle = '#22d3ee';
+      ctx.fillText('Get the official', 44, 380);
+      ctx.fillText('datasheet.', 44, 460);
+
+      // Divider
+      ctx.strokeStyle = 'rgba(34,211,238,0.55)';
+      ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.moveTo(44, 484); ctx.lineTo(210, 484); ctx.stroke();
+
+      // Body copy
+      ctx.fillStyle = '#94a3b8';
+      ctx.font = '16.5px system-ui';
+      const body = [
+        'Datasheet Finder turns any selected product name, SKU or',
+        'part number into ranked, official technical documentation —',
+        'spec sheets, manuals and EU DoCs — without ever opening a',
+        'vendor portal.',
+      ];
+      body.forEach((line, i) => ctx.fillText(line, 44, 520 + i*25));
+
+      // CTA row
+      ctx.fillStyle = '#22d3ee';
+      rr(ctx, 44, 610, 196, 44, 9); ctx.fill();
+      ctx.fillStyle = '#04060d';
+      ctx.font = 'bold 12px system-ui';
+      ctx.textAlign = 'center';
+      ctx.fillText('⬤ ADD TO CHROME', 142, 637);
+      ctx.textAlign = 'left';
+      ctx.strokeStyle = 'rgba(255,255,255,0.18)';
+      ctx.lineWidth = 1.5;
+      rr(ctx, 252, 610, 184, 44, 9); ctx.stroke();
+      ctx.fillStyle = '#e2e8f0';
+      ctx.font = 'bold 12px system-ui';
+      ctx.textAlign = 'center';
+      ctx.fillText('▶  WATCH THE DEMO', 344, 637);
+      ctx.textAlign = 'left';
+
+      // Stats
+      [['50K+','PRODUCTS SEARCHABLE'],['~3s','HIGHLIGHT TO PDF'],['$0','FOREVER, NO ACCOUNT']].forEach(([big,sm],i) => {
+        ctx.fillStyle = '#f8fafc';
+        ctx.font = 'bold 28px system-ui';
+        ctx.fillText(big, 44 + i*195, 700);
+        ctx.fillStyle = '#475569';
+        ctx.font = '10px "Courier New"';
+        ctx.fillText(sm, 44 + i*195, 715);
+      });
+
+      // ── Right panel: search UI mock ──
+      const PX = 740, PY = 88, PW = 510, PH = 440;
+      ctx.fillStyle = 'rgba(255,255,255,0.025)';
+      rr(ctx, PX, PY, PW, PH, 18); ctx.fill();
+      ctx.strokeStyle = 'rgba(255,255,255,0.08)';
+      ctx.lineWidth = 1;
+      rr(ctx, PX, PY, PW, PH, 18); ctx.stroke();
+
+      // Panel header
+      ctx.fillStyle = '#475569';
+      ctx.font = '10px "Courier New"';
+      ctx.fillText('LIVE SEARCH · LOOPING', PX+20, PY+28);
+      ctx.fillStyle = '#22d3ee';
+      ctx.textAlign = 'right';
+      ctx.fillText('⬤ OFFICIAL SOURCES', PX+PW-20, PY+28);
+      ctx.textAlign = 'left';
+
+      // Search bar
+      ctx.fillStyle = 'rgba(255,255,255,0.07)';
+      rr(ctx, PX+18, PY+42, PW-36, 44, 10); ctx.fill();
+      ctx.strokeStyle = 'rgba(34,211,238,0.3)';
+      ctx.lineWidth = 1;
+      rr(ctx, PX+18, PY+42, PW-36, 44, 10); ctx.stroke();
+      // Search icon
+      ctx.strokeStyle = '#64748b';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath(); ctx.arc(PX+44, PY+64, 8, 0, Math.PI*2); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(PX+50, PY+70); ctx.lineTo(PX+56, PY+76); ctx.stroke();
+      // Query text
+      ctx.fillStyle = '#f1f5f9';
+      ctx.font = '15px system-ui';
+      ctx.fillText('Dell PowerEdge R760', PX+64, PY+69);
+      // Cursor blink (static)
+      ctx.fillStyle = '#22d3ee';
+      ctx.fillRect(PX+64+162, PY+54, 2, 20);
+      // Shortcut badge
+      ctx.fillStyle = 'rgba(255,255,255,0.07)';
+      rr(ctx, PX+PW-80, PY+53, 64, 24, 6); ctx.fill();
+      ctx.fillStyle = '#475569';
+      ctx.font = '11px "Courier New"';
+      ctx.textAlign = 'center';
+      ctx.fillText('Ctrl ⇧ F', PX+PW-48, PY+69);
+      ctx.textAlign = 'left';
+
+      // Placeholder result area with icon
+      const MX = PX+PW/2, MY = PY+PH/2+20;
+      ctx.strokeStyle = 'rgba(255,255,255,0.06)';
+      ctx.lineWidth = 1;
+      // Doc icon
+      ctx.beginPath();
+      ctx.roundRect(MX-18, MY-32, 36, 44, 4);
+      ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(MX+4, MY-32); ctx.lineTo(MX+18, MY-18); ctx.lineTo(MX+18, MY+12); ctx.stroke();
+      ctx.fillStyle = '#1e293b';
+      ctx.font = '11px "Courier New"';
+      ctx.textAlign = 'center';
+      ctx.fillText('HIGHLIGHT A PRODUCT TO BEGIN', MX, MY+36);
+      ctx.fillStyle = '#334155';
+      ctx.font = '10px "Courier New"';
+      ctx.fillText('FIG. 0 — LIVE RANKED RETRIEVAL', MX, MY+58);
+      ctx.textAlign = 'left';
+
+      return new THREE.CanvasTexture(c);
+    }
+
+    function rr(ctx, x, y, w, h, r) {
+      ctx.beginPath();
+      ctx.moveTo(x+r, y);
+      ctx.lineTo(x+w-r, y); ctx.arcTo(x+w, y,   x+w,   y+r,   r);
+      ctx.lineTo(x+w,   y+h-r); ctx.arcTo(x+w, y+h, x+w-r, y+h,   r);
+      ctx.lineTo(x+r,   y+h); ctx.arcTo(x,   y+h, x,     y+h-r, r);
+      ctx.lineTo(x,     y+r); ctx.arcTo(x,   y,   x+r,   y,     r);
+      ctx.closePath();
+    }
+
+    // ─── Glow sprite ─────────────────────────────────────────────────────────
+    function makeGlowTex() {
+      const c = document.createElement('canvas'); c.width = c.height = 64;
+      const ctx = c.getContext('2d');
+      const g = ctx.createRadialGradient(32,32,0, 32,32,32);
+      g.addColorStop(0, 'rgba(255,255,255,1)');
+      g.addColorStop(0.38, 'rgba(255,255,255,0.52)');
+      g.addColorStop(1, 'rgba(255,255,255,0)');
+      ctx.fillStyle = g; ctx.fillRect(0,0,64,64);
+      return new THREE.CanvasTexture(c);
+    }
+
+    // ─── Build textures ───────────────────────────────────────────────────────
+    const paperTex   = makePaperTex();
+    const landingTex = makeLandingTex();
+    const glowTex    = makeGlowTex();
+
+    // ─── Paper mesh (shader blends paper ↔ landing) ───────────────────────────
+    const mat = new THREE.ShaderMaterial({
+      uniforms: {
+        tPaper:   { value: paperTex },
+        tLanding: { value: landingTex },
+        uBlend:   { value: 0.0 },   // 0=paper, 1=landing
+        uFade:    { value: 0.0 },   // 0=black, 1=full
+        uLight:   { value: 1.0 },   // 1=lit (ball phase), 0=unlit (flat phase)
+        uLightDir:{ value: new THREE.Vector3(0.5, 0.7, 0.8).normalize() },
+      },
+      vertexShader: `
+        varying vec2  vUv;
+        varying vec3  vNorm;
+        void main() {
+          vUv  = uv;
+          vNorm = normalize(normalMatrix * normal);
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: `
+        uniform sampler2D tPaper;
+        uniform sampler2D tLanding;
+        uniform float uBlend;
+        uniform float uFade;
+        uniform float uLight;
+        uniform vec3  uLightDir;
+        varying vec2  vUv;
+        varying vec3  vNorm;
+
+        void main() {
+          vec4 cp = texture2D(tPaper,   vUv);
+          vec4 cl = texture2D(tLanding, vUv);
+          vec4 col = mix(cp, cl, uBlend);
+
+          // Diffuse lighting during paper/sphere phase
+          float diff = max(dot(vNorm, uLightDir), 0.0);
+          float lit  = 0.28 + diff * 0.78;
+          // Lerp toward unlit as paper flattens / landing fades in
+          float lighting = mix(1.0, lit, uLight * (1.0 - uBlend));
+          col.rgb *= lighting * uFade;
+
+          gl_FragColor = vec4(col.rgb, 1.0);
+        }
+      `,
+      side: THREE.DoubleSide,
+    });
+
+    const mesh = new THREE.Mesh(geo, mat);
+    scene.add(mesh);
+
+    // ─── Background quad (landing page, fades in behind the paper) ───────────
+    const bgMat = new THREE.MeshBasicMaterial({
+      map: landingTex, transparent: true, opacity: 0, depthWrite: false,
+    });
+    const bgMesh = new THREE.Mesh(
+      new THREE.PlaneGeometry(8.533 * 1.01, 4.8 * 1.01), bgMat,
+    );
+    bgMesh.position.z = -0.05;
+    scene.add(bgMesh);
+
+    // ─── Network-style particles (NetworkCanvas clone) ────────────────────────
+    const PCOUNT = 110;
+    const pPos   = new Float32Array(PCOUNT * 3);
+    const pCol   = new Float32Array(PCOUNT * 3);
+    const pBase  = new Float32Array(PCOUNT * 3);
+    const pPhase = new Float32Array(PCOUNT);
+    const pSpeed = new Float32Array(PCOUNT);
+    {
+      const rng = mulberry32(20260612);
+      const BLUE = new THREE.Color('#3b82f6');
+      const CYAN = new THREE.Color('#22d3ee');
+      const SKY  = new THREE.Color('#7dd3fc');
+      for (let i = 0; i < PCOUNT; i++) {
+        pBase[i*3]   = (rng()-0.5)*22;
+        pBase[i*3+1] = (rng()-0.5)*13;
+        pBase[i*3+2] = (rng()-0.5)*6 - 3;
+        pPhase[i] = rng() * Math.PI * 2;
+        pSpeed[i] = 0.25 + rng() * 0.5;
+        const r = rng();
+        const c = r > 0.9 ? SKY : r > 0.6 ? CYAN : BLUE;
+        const d = 0.4 + rng() * 0.55;
+        pCol[i*3] = c.r*d; pCol[i*3+1] = c.g*d; pCol[i*3+2] = c.b*d;
+      }
+    }
+
+    const pGeo = new THREE.BufferGeometry();
+    pGeo.setAttribute('position', new THREE.BufferAttribute(pPos, 3));
+    pGeo.setAttribute('color',    new THREE.BufferAttribute(pCol, 3));
+    const pMat = new THREE.PointsMaterial({
+      size: 0.22, map: glowTex, vertexColors: true,
+      transparent: true, opacity: 0, sizeAttenuation: true,
+      blending: THREE.AdditiveBlending, depthWrite: false,
+    });
+    const particles = new THREE.Points(pGeo, pMat);
+    scene.add(particles);
+
+    // ─── Scene background ─────────────────────────────────────────────────────
+    scene.background = new THREE.Color('#04060d');
+
+    // ─── Per-frame animation ──────────────────────────────────────────────────
+    // Track the rotation state at the moment unfolding begins, so we can ease
+    // it back to zero without a jump.
+    let snapRotY = 0, snapRotX = 0;
+    let unfoldStarted = false;
+
+    function animateTo(t) {
+      const unfold  = progress(t, T_HOLD_END, T_UNFOLD_END);
+      const unfoldE = eio(unfold);
+      const blend   = eio(progress(t, T_BLEND_START, T_BLEND_END));
+      const parts   = eout(progress(t, T_PART_START, TOTAL - 0.5));
+      const fadeIn  = eout(progress(t, 0, T_FADEIN_END));
+
+      // ── Vertex morph: sphere → flat ──
+      const posArr = geo.attributes.position.array;
+      for (let i = 0; i < N; i++) {
+        posArr[i*3]   = lerp(sphere[i*3],   flat[i*3],   unfoldE);
+        posArr[i*3+1] = lerp(sphere[i*3+1], flat[i*3+1], unfoldE);
+        posArr[i*3+2] = lerp(sphere[i*3+2], flat[i*3+2], unfoldE);
+      }
+      geo.attributes.position.needsUpdate = true;
+      geo.computeVertexNormals();
+
+      // ── Mesh rotation: spins during ball hold, eases to 0 during unfold ──
+      const spin = t * 0.7;
+      const tilt = Math.sin(t * 0.45) * 0.28;
+      if (!unfoldStarted && unfold > 0) {
+        snapRotY = mesh.rotation.y;
+        snapRotX = mesh.rotation.x;
+        unfoldStarted = true;
+      }
+      if (unfold === 0) {
+        mesh.rotation.y = spin;
+        mesh.rotation.x = tilt;
+      } else {
+        const fade = 1 - unfoldE;
+        mesh.rotation.y = snapRotY * fade;
+        mesh.rotation.x = snapRotX * fade;
+      }
+
+      // ── Camera: tilted-close for ball → face-on pulled-back for flat ──
+      const camZ  = lerp(5.2, 7.8, eout(unfoldE));
+      const camY  = lerp(0.4, 0,   eout(unfoldE));
+      const tiltX = lerp(0.12, 0,  eout(unfoldE));
+      camera.position.set(0, camY, camZ);
+      camera.rotation.x = tiltX;
+
+      // ── Material uniforms ──
+      mat.uniforms.uBlend.value = blend;
+      mat.uniforms.uFade.value  = fadeIn;
+      mat.uniforms.uLight.value = 1.0 - blend;
+
+      // Background quad fades in with the landing texture
+      bgMat.opacity = blend * fadeIn * 0.6;
+
+      // ── Particle drift + opacity ──
+      pMat.opacity = parts * 0.8;
+      if (parts > 0) {
+        const pa = pGeo.attributes.position.array;
+        for (let i = 0; i < PCOUNT; i++) {
+          pa[i*3]   = pBase[i*3]   + Math.sin(t * pSpeed[i] + pPhase[i]) * 0.42;
+          pa[i*3+1] = pBase[i*3+1] + Math.cos(t * pSpeed[i] * 0.8 + pPhase[i]*1.7) * 0.36;
+          pa[i*3+2] = pBase[i*3+2] + Math.sin(t * pSpeed[i] * 0.6 + pPhase[i]*2.3) * 0.28;
+        }
+        pGeo.attributes.position.needsUpdate = true;
+      }
+    }
+
+    // ─── Recording ───────────────────────────────────────────────────────────
+    let recorder = null, chunks = [];
+
+    function startRec() {
+      const types = [
+        'video/webm;codecs=vp9',
+        'video/webm;codecs=vp8',
+        'video/webm',
+      ];
+      const mime = types.find(t => MediaRecorder.isTypeSupported(t));
+      if (!mime) { hud.textContent = '⚠ MEDIARECORDER NOT SUPPORTED'; return; }
+
+      const stream = canvas.captureStream(FPS);
+      recorder = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 14_000_000 });
+      recorder.ondataavailable = e => { if (e.data.size) chunks.push(e.data); };
+      recorder.onstop = () => {
+        const blob = new Blob(chunks, { type: mime });
+        const a    = document.createElement('a');
+        a.href     = URL.createObjectURL(blob);
+        a.download = 'datasheet-finder-intro.webm';
+        a.click();
+        hud.textContent = '✓ SAVED — datasheet-finder-intro.webm';
+      };
+      recorder.start();
+      hud.textContent = '⏺ RECORDING…';
+    }
+
+    function stopRec() {
+      if (recorder && recorder.state !== 'inactive') recorder.stop();
+    }
+
+    // ─── Render loop ──────────────────────────────────────────────────────────
+    let t0 = null;
+
+    function tick(ts) {
+      if (t0 === null) { t0 = ts; startRec(); }
+      const t = (ts - t0) / 1000;
+
+      if (t < TOTAL) {
+        animateTo(t);
+        renderer.render(scene, camera);
+        requestAnimationFrame(tick);
+      } else {
+        animateTo(TOTAL);
+        renderer.render(scene, camera);
+        stopRec();
+      }
+    }
+
+    requestAnimationFrame(tick);
+  </script>
+</body>
+</html>
